@@ -126,8 +126,15 @@ next to the exported FBX — `Textures/` alongside a plain export, or
 `Wall/Textures/` etc. per collection in Per Collection mode. This is what
 lets the Unreal side find every texture (including a packed ORM one, see
 below) without ever being pointed at a folder: it just looks next to the
-JSON. Images with no file on disk (packed into the .blend, or
-generated/procedural) are skipped and reported by name.
+JSON.
+
+Images packed into the .blend don't need unpacking first: when an image's
+original file is missing from disk (e.g. the .blend moved to another
+machine, or its texture folder is gone) but the image is packed, its packed
+bytes are written straight into `Textures/` under the original filename and
+extension, and the JSON points at that file. Only images with neither a
+file on disk nor packed data (generated/procedural, multi-tile UDIM) are
+skipped and reported by name.
 
 ### Material info in the transforms JSON
 
