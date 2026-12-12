@@ -18,7 +18,7 @@
 bl_info = {
     "name": "BB Unreal Export",
     "author": "Blender Bob",
-    "version": (1, 14, 1),
+    "version": (1, 14, 2),
     "blender": (4, 5, 0),
     "location": "View3D > N Panel > Tool",
     "description": "Export selected objects as origin-centered FBX files, plus a JSON of their world transforms, for rebuilding the scene in Unreal",
@@ -551,10 +551,40 @@ def _texture_dest_filename(image):
     # looks plausible enough to not get noticed, instead of the obviously
     # wrong result it actually is.
     src = _texture_source_path(image)
-    if not src or not os.path.isfile(src):
-        return None
-    ext = os.path.splitext(src)[1]
-    return _sanitize_filename(os.path.splitext(os.path.basename(src))[0]) + ext
+    if src and os.path.isfile(src):
+        ext = os.path.splitext(src)[1]
+        return _sanitize_filename(os.path.splitext(os.path.basename(src))[0]) + ext
+    if _is_packed(image):
+        return _packed_dest_filename(image)
+    return None
+
+
+_FILE_FORMAT_EXTENSIONS = {
+    'PNG': '.png', 'JPEG': '.jpg', 'TARGA': '.tga', 'TARGA_RAW': '.tga',
+    'BMP': '.bmp', 'TIFF': '.tif', 'OPEN_EXR': '.exr', 'OPEN_EXR_MULTILAYER': '.exr',
+    'HDR': '.hdr', 'WEBP': '.webp',
+}
+
+
+def _is_packed(image):
+    # A single-file image packed into the .blend: its bytes are written out
+    # as-is, so the original file is no longer needed on disk (the usual case
+    # for a .blend moved to another machine or with its texture folder gone).
+    return (image is not None and image.packed_file is not None
+            and image.source == 'FILE' and len(image.packed_files) <= 1)
+
+
+def _packed_dest_filename(image):
+    # Packed bytes are the original file's bytes, so keep the original
+    # extension; fall back to the image's name / file_format when the stored
+    # path has none (or is just a folder).
+    raw = image.filepath_raw or image.filepath or ""
+    stem, ext = os.path.splitext(os.path.basename(raw.replace("\\", "/")))
+    if not ext:
+        stem, ext = os.path.splitext(image.name)
+    if not ext:
+        ext = _FILE_FORMAT_EXTENSIONS.get(image.file_format, '.png')
+    return _sanitize_filename(stem or image.name) + ext
 
 
 def _copy_textures(objects, textures_dir):
@@ -568,7 +598,13 @@ def _copy_textures(objects, textures_dir):
     for image in images:
         src = _texture_source_path(image)
         if not src or not os.path.isfile(src):
-            missing.append(image.name)
+            if _is_packed(image):
+                dst = os.path.join(textures_dir, _packed_dest_filename(image))
+                with open(dst, 'wb') as f:
+                    f.write(image.packed_file.data)
+                copied += 1
+            else:
+                missing.append(image.name)
             continue
         dst = os.path.join(textures_dir, _texture_dest_filename(image))
         if os.path.abspath(src) != os.path.abspath(dst):
@@ -764,7 +800,7 @@ class BBUNREALEXPORT_OT_collect_textures(bpy.types.Operator):
             message += f" across {touched} collection(s)"
         if all_missing:
             names = ", ".join(all_missing[:5]) + ("..." if len(all_missing) > 5 else "")
-            self.report({'WARNING'}, f"{message}, {len(all_missing)} skipped (no source file on disk, e.g. packed/generated): {names}")
+            self.report({'WARNING'}, f"{message}, {len(all_missing)} skipped (no source file on disk and not packed, e.g. generated): {names}")
         else:
             self.report({'INFO'}, message)
         return {'FINISHED'}
@@ -852,7 +888,7 @@ class BBUNREALEXPORT_OT_export_all(bpy.types.Operator):
         problems = []
         if all_missing:
             names = ", ".join(all_missing[:5]) + ("..." if len(all_missing) > 5 else "")
-            problems.append(f"{len(all_missing)} texture(s) skipped (no source file on disk): {names}")
+            problems.append(f"{len(all_missing)} texture(s) skipped (no source file on disk and not packed): {names}")
         if all_warnings:
             problems.extend(all_warnings[:5])
             if len(all_warnings) > 5:
